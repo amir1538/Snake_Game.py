@@ -97,6 +97,7 @@ class GameEngine:
         self.direction = {"x": 1, "y": 0}
         self.smooth_head_dir = [1.0, 0.0]
         self.input_queue: List[Dict[str, int]] = []
+        self.held_dirs.clear()
         self._moved_since_keydown = False
 
         self.foods: List[Dict] = []
@@ -140,9 +141,7 @@ class GameEngine:
         )
 
     def queue_direction(self, dx: int, dy: int) -> bool:
-        if self.state == "MENU":
-            self.state = "WAITING"
-        if self.state not in ("WAITING", "PLAYING"):
+        if self.state not in ("MENU", "WAITING", "PLAYING"):
             return False
 
         new_dir = {"x": dx, "y": dy}
@@ -150,6 +149,9 @@ class GameEngine:
 
         if new_dir["x"] == -last_dir["x"] and new_dir["y"] == -last_dir["y"]:
             return False
+
+        if self.state == "MENU":
+            self.state = "WAITING"
 
         self._moved_since_keydown = False
 
@@ -176,6 +178,7 @@ class GameEngine:
         if self.state in ("PLAYING", "WAITING"):
             self.state_before_pause = self.state
             self.state = "PAUSED"
+            self.held_dirs.clear()
             self.settings_manager.flush()
             self.audio.play_click()
             return True

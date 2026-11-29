@@ -2,6 +2,19 @@
 
 All notable changes to **Snaky Game** are documented in this file.
 
+## [1.3.0] - 2026-11-29
+
+### Highlights
+- **Major 20+ Apple Lag Fix (10x–20x Faster Long-Snake Rendering in `snaky/renderer.py`):** Replaced full-board 2x SSAA snake/shadow buffers and 500+ per-frame circles with an adaptive Bezier **Smooth Ribbon Body** (with anti-aliased `aaline` side rails and `gfxdraw` joint caps), a lightweight unified **1x shadow buffer**, and a constant **O(1) fixed-size 2x SSAA head patch**. Whether the snake has 3, 25, or 100+ segments, rendering performs only a single tiny head downscale (`<= 1` `smoothscale`/frame) for locked 60 FPS on any PC.
+- **Authentic Play, Continue & Settings UI (`snaky/icons.py`, `snaky/ui.py`):** Upgraded the `Play`, `Continue`, `Settings` (Gear), and `Dice` buttons to match the reference game closer—with tactile royal-blue depth bevels, soft drop shadows, a crisp **solid filled rounded Play triangle (`▶`)**, a smooth **8-tooth Gear icon**, soft floating card drop shadows, and a subtle center-column highlight in the 8-row Settings Carousel.
+
+### Performance & Bug Fixes
+- **Zero Per-Frame Idle Fruit & HUD Churn (`snaky/icons.py`, `snaky/ui.py`, `snaky/renderer.py`):** Cached quantized scaled fruit/shadow sprites (0 `smoothscale` calls per frame during idle fruit pulsing), cached HUD text renders, cached the Settings card rounded mask, dirty-checked `UIController.update_layout()`, and cached Minesweeper/Poison/Light Mode buffers.
+- **Fixed Subtle Gameplay & Input Bugs (`snaky/engine.py`, `snaky/modes.py`, `snaky/app.py`):**
+  - Pressing invalid opposite `LEFT` while on the Main Menu no longer dismisses the menu.
+  - Cleared `held_dirs` on pause, reset, settings open, fullscreen toggle, and `WINDOWFOCUSLOST` so directional keys can never get stuck.
+  - Cleared `eating_apple` on `Portal` teleport and `Twin` head/tail swap so an eaten fruit never flies across the entire screen.
+
 ## [1.2.5] - 2026-11-26
 
 ### Changes

@@ -436,5 +436,32 @@ class TestSnakyGame(unittest.TestCase):
         self.assertEqual(engine.snake[0]["y"], y_before + 1)
 
 
+
+    def test_29_menu_invalid_left_guard_held_dirs_and_portal_eating_anim(self):
+        # Pressing invalid opposite LEFT on Main Menu must NOT dismiss MENU
+        _, _, engine = self._make_env(mode="classic")
+        self.assertEqual(engine.state, "MENU")
+        self.assertFalse(engine.queue_direction(-1, 0))
+        self.assertEqual(engine.state, "MENU")
+
+        # Pause & reset must clear stuck held_dirs
+        engine.start_from_menu()
+        engine.held_dirs.add("UP")
+        engine.queue_direction(1, 0)
+        engine.toggle_pause()
+        self.assertEqual(len(engine.held_dirs), 0)
+
+        # Portal teleport must clear eating_apple so fruit never flies across the screen
+        _, _, peng = self._make_env(mode="portal")
+        peng.queue_direction(1, 0)
+        h = peng.snake[0]
+        peng.foods = [
+            {"x": h["x"] + 1, "y": h["y"], "sprite": "apple", "dimension": 0, "vx": 1, "vy": 0, "spawn_scale": 1.0, "is_bonus": False},
+            {"x": 14, "y": 2, "sprite": "apple", "dimension": 0, "vx": 1, "vy": 0, "spawn_scale": 1.0, "is_bonus": False},
+        ]
+        peng.step_once()
+        self.assertIsNone(peng.eating_apple)
+
+
 if __name__ == "__main__":
     unittest.main()

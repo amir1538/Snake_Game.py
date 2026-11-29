@@ -194,6 +194,7 @@ class SnakyApp:
         self.ui.update_layout(*self.screen.get_size())
 
     def toggle_fullscreen(self) -> None:
+        self.engine.held_dirs.clear()
         self.is_fullscreen = not self.is_fullscreen
         if self.is_fullscreen:
             self._apply_fullscreen_mode()
@@ -285,6 +286,8 @@ class SnakyApp:
                     self._handle_key_down(event.key)
                 elif event.type == pygame.KEYUP:
                     self._handle_key_up(event.key)
+                elif event.type == getattr(pygame, "WINDOWFOCUSLOST", -999):
+                    self.engine.held_dirs.clear()
                 elif event.type == pygame.MOUSEBUTTONDOWN:
                     self.ui.handle_mouse_down(event.pos, event.button, self.toggle_fullscreen)
                     self._sync_window_to_board_size()

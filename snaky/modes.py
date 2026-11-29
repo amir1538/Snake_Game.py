@@ -353,6 +353,7 @@ class ModeEngine:
             partner_idx = int(engine.rand() * len(engine.foods)) % len(engine.foods)
             partner = engine.foods.pop(partner_idx)
             engine.snake[0] = {"x": partner["x"], "y": partner["y"]}
+            engine.eating_apple = None
             engine.audio.play_portal()
 
         # 2. Wall Mode
@@ -371,6 +372,7 @@ class ModeEngine:
                 engine.direction = {"x": -engine.direction["x"], "y": -engine.direction["y"]}
             engine.smooth_head_dir = [float(engine.direction["x"]), float(engine.direction["y"])]
             engine.input_queue = []
+            engine.eating_apple = None
             engine.prev_tail = {"x": engine.snake[-1]["x"], "y": engine.snake[-1]["y"]}
 
         # 4. Dimension Mode

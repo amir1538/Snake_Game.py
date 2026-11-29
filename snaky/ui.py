@@ -1,4 +1,10 @@
-"""Snaky Game — HD Supersampled Native Pygame UI (2x SSAA Cards/Buttons + 3x SSAA Icons)."""
+"""Snaky Game — Authentic High-Performance Native Pygame UI.
+
+- Authentic reference-style Play, Continue, Settings (Gear) & Dice buttons with tactile
+  depth bevel, soft drop shadow, solid rounded Play triangle (▶), and smooth Gear icon.
+- Zero per-frame font/mask churn: dirty-checked layout, cached HUD text renders, cached
+  2x Main Menu card, cached Settings rounded mask, and reusable dim overlays.
+"""
 
 import math
 from typing import Dict, List, Optional, Tuple
@@ -18,7 +24,7 @@ def format_timer(ms: float) -> str:
 
 
 class UIController:
-    """Handles layout geometry, HD supersampled UI drawing, hover states, and mouse interactions."""
+    """Handles layout geometry, authentic HD UI drawing, hover states, and mouse interactions."""
 
     TOP_BAR_H = 60
     PAUSE_BAR_H = 74
@@ -26,7 +32,7 @@ class UIController:
     CARD_W = 300
     CARD_H = 366
     ACTION_GAP = 12
-    ACTION_H = 64
+    ACTION_H = 62
     SLOT_W = 40
     ROW_H = 41
     SETTINGS_HDR_H = 38
@@ -47,12 +53,18 @@ class UIController:
         self.row_offsets: List[float] = [0.0] * 8
         self._offsets_initialized = False
 
-        # Cached 2x-supersampled Main Menu Card surface
+        # Caches for zero per-frame allocations
+        self._layout_key: Tuple = ()
         self._menu_card_cache: Optional[pygame.Surface] = None
         self._menu_card_key: Tuple = ()
+        self._settings_card_buf: Optional[pygame.Surface] = None
+        self._settings_mask_cache: Optional[pygame.Surface] = None
+        self._card_shadow_cache: Optional[pygame.Surface] = None
+        self._icon_slot_buf: Optional[pygame.Surface] = None
         self._dim_overlay_cache: Dict[Tuple[int, int, int], pygame.Surface] = {}
+        self._text_cache: Dict[Tuple, pygame.Surface] = {}
 
-        # Crisp native fonts (also 2x fonts for supersampled card rendering)
+        # Crisp native fonts
         self.font_hud = pygame.font.SysFont("segoeui,arial,sans", 24, bold=True)
         self.font_timer = pygame.font.SysFont("consolas,segoeui,monospace", 17, bold=True)
         self.font_badge = pygame.font.SysFont("segoeui,arial,sans", 13, bold=True)
@@ -69,11 +81,51 @@ class UIController:
 
         self.board_origin = (0, self.TOP_BAR_H)
 
+    def _render_text(self, font_id: str, font: pygame.font.Font, text: str, color: Tuple[int, int, int]) -> pygame.Surface:
+        key = (font_id, text, color)
+        surf = self._text_cache.get(key)
+        if surf is None:
+            if len(self._text_cache) > 128:
+                self._text_cache.clear()
+            surf = font.render(text, True, color)
+            self._text_cache[key] = surf
+        return surf
+
+    def _get_card_shadow(self) -> pygame.Surface:
+        if self._card_shadow_cache is None:
+            cw, ch = self.CARD_W, self.CARD_H
+            pad = 12
+            sh = pygame.Surface((cw + pad * 2, ch + pad * 2), pygame.SRCALPHA)
+            # Layered soft rounded shadow matching reference floating card
+            for inset, alpha in ((0, 18), (3, 28), (6, 40)):
+                I.draw_rounded_rect_aa(
+                    sh,
+                    (0, 0, 0, alpha),
+                    pygame.Rect(pad - 4 + inset, pad + 2 + inset // 2, cw + 8 - inset * 2, ch + 8 - inset * 2),
+                    12,
+                )
+            self._card_shadow_cache = sh
+        return self._card_shadow_cache
+
+    def _get_settings_mask(self) -> pygame.Surface:
+        if self._settings_mask_cache is None:
+            cw, ch = self.CARD_W, self.CARD_H
+            mask_2x = pygame.Surface((cw * 2, ch * 2), pygame.SRCALPHA)
+            mask_2x.fill((255, 255, 255, 0))
+            pygame.draw.rect(mask_2x, (255, 255, 255, 255), (0, 0, cw * 2, ch * 2), border_radius=18)
+            self._settings_mask_cache = pygame.transform.smoothscale(mask_2x, (cw, ch))
+        return self._settings_mask_cache
+
     # ------------------------------------------------------------------
-    # Viewport & Board Sizing
+    # Viewport & Board Sizing (Dirty-checked: zero wasted work per frame)
     # ------------------------------------------------------------------
-    def update_layout(self, win_w: int, win_h: int) -> None:
+    def update_layout(self, win_w: int, win_h: int, force: bool = False) -> None:
         is_paused = (self.engine.state == "PAUSED") and (not self.is_settings_open)
+        lkey = (win_w, win_h, is_paused, self.engine.cols, self.engine.rows)
+        if not force and lkey == self._layout_key:
+            return
+        self._layout_key = lkey
+
         pause_h = self.PAUSE_BAR_H if is_paused else 0
 
         avail_w = max(160, win_w - self.BOARD_PAD * 2)
@@ -101,7 +153,7 @@ class UIController:
         if is_paused:
             bar_y = win_h - self.PAUSE_BAR_H
             self.rects["pause_bar"] = pygame.Rect(0, bar_y, win_w, self.PAUSE_BAR_H)
-            self.rects["btn_continue"] = pygame.Rect((win_w - 220) // 2, bar_y + 12, 220, 50)
+            self.rects["btn_continue"] = pygame.Rect((win_w - 224) // 2, bar_y + 10, 224, 54)
         else:
             self.rects.pop("btn_continue", None)
 
@@ -131,10 +183,12 @@ class UIController:
 
     def open_settings(self) -> None:
         self.audio.play_click()
+        self.engine.held_dirs.clear()
         if self.engine.state == "PLAYING":
             self.state_before_settings = "PLAYING"
             self.engine.state_before_pause = "PLAYING"
             self.engine.state = "PAUSED"
+            self.settings_manager.flush()
         else:
             self.state_before_settings = self.engine.state
         self.is_settings_open = True
@@ -308,7 +362,7 @@ class UIController:
         return False
 
     # ------------------------------------------------------------------
-    # HD Supersampled Rendering
+    # Authentic Cached Rendering
     # ------------------------------------------------------------------
     def _draw_top_bar(self, screen: pygame.Surface, theme: Dict, mouse_pos: Tuple[int, int]) -> None:
         win_w = screen.get_width()
@@ -317,16 +371,16 @@ class UIController:
 
         cy = self.TOP_BAR_H // 2
         I.draw_fruit(screen, s["food_type"], 36, cy, 30, 0.95, theme["shadow"], False, 255, False, 0.0, False)
-        sc_txt = self.font_hud.render(str(self.engine.score), True, C.UI_WHITE)
+        sc_txt = self._render_text("hud", self.font_hud, str(self.engine.score), C.UI_WHITE)
         screen.blit(sc_txt, sc_txt.get_rect(midleft=(58, cy)))
 
         I.draw_trophy(screen, 134, cy + 1, scale=0.80)
-        hi_txt = self.font_hud.render(str(self.engine.high_score), True, C.UI_WHITE)
+        hi_txt = self._render_text("hud", self.font_hud, str(self.engine.high_score), C.UI_WHITE)
         screen.blit(hi_txt, hi_txt.get_rect(midleft=(158, cy)))
 
         if s["show_timer"]:
             t_str = format_timer(self.engine.elapsed_ms)
-            t_surf = self.font_timer.render(t_str, True, C.UI_WHITE)
+            t_surf = self._render_text("timer", self.font_timer, t_str, C.UI_WHITE)
             pill = pygame.Rect(228, cy - 15, t_surf.get_width() + 20, 30)
             I.draw_rounded_rect_aa(screen, (0, 0, 0, 56), pill, 6)
             screen.blit(t_surf, t_surf.get_rect(center=pill.center))
@@ -337,7 +391,7 @@ class UIController:
                 if s["mode"] == "blender"
                 else C.MODE_MAP.get(s["mode"], {}).get("name", "Classic")
             )
-            b_surf = self.font_badge.render(badge_str, True, C.UI_WHITE)
+            b_surf = self._render_text("badge", self.font_badge, badge_str, C.UI_WHITE)
             bw = b_surf.get_width() + 22
             bx = self.rects["btn_fullscreen"].left - bw - 12
             I.draw_rounded_rect_aa(screen, (255, 255, 255, 42), pygame.Rect(bx, cy - 13, bw, 26), 13)
@@ -346,7 +400,7 @@ class UIController:
         for key in ("btn_fullscreen", "btn_mute", "btn_settings"):
             r = self.rects[key]
             if r.collidepoint(mouse_pos):
-                I.draw_rounded_rect_aa(screen, (255, 255, 255, 42), r, r.width // 2)
+                I.draw_rounded_rect_aa(screen, (255, 255, 255, 45), r, r.width // 2)
 
         I.draw_fullscreen_icon(screen, self.rects["btn_fullscreen"].centerx, self.rects["btn_fullscreen"].centery, self.is_fullscreen)
         I.draw_speaker_icon(screen, self.rects["btn_mute"].centerx, self.rects["btn_mute"].centery, s["muted"])
@@ -369,22 +423,21 @@ class UIController:
 
         screen.blit(self._get_dim_overlay(win_w, bar_rect.top - self.TOP_BAR_H, 115), (0, self.TOP_BAR_H))
 
-        p_txt = self.font_pause.render("PAUSED", True, C.UI_WHITE)
+        p_txt = self._render_text("pause", self.font_pause, "PAUSED", C.UI_WHITE)
         pw, ph = p_txt.get_width() + 56, 54
         px = (win_w - pw) // 2
         py = self.TOP_BAR_H + (bar_rect.top - self.TOP_BAR_H - ph) // 2
-        I.draw_rounded_rect_aa(screen, (0, 0, 0, 175), pygame.Rect(px, py, pw, ph), 8)
+        I.draw_rounded_rect_aa(screen, (0, 0, 0, 175), pygame.Rect(px, py, pw, ph), 10)
         screen.blit(p_txt, p_txt.get_rect(center=(px + pw // 2, py + ph // 2)))
 
         pygame.draw.rect(screen, theme["top_bar"], bar_rect)
         btn = self.rects["btn_continue"]
-        col = C.UI_BTN_BLUE_HOVER if btn.collidepoint(mouse_pos) else C.UI_BTN_BLUE
-        I.draw_rounded_rect_aa(screen, col, btn, 8)
-        c_txt = self.font_btn.render("Continue", True, C.UI_WHITE)
-        total_w = 24 + c_txt.get_width()
+        I.draw_game_button(screen, btn, hovered=btn.collidepoint(mouse_pos), radius=9)
+        c_txt = self._render_text("btn", self.font_btn, "Continue", C.UI_WHITE)
+        total_w = 28 + c_txt.get_width()
         start_x = btn.centerx - total_w // 2
-        I.draw_play_triangle(screen, start_x + 7, btn.centery, size=8)
-        screen.blit(c_txt, c_txt.get_rect(midleft=(start_x + 24, btn.centery)))
+        I.draw_play_triangle(screen, start_x + 9, btn.centery - 1, size=9)
+        screen.blit(c_txt, c_txt.get_rect(midleft=(start_x + 28, btn.centery - 1)))
 
     def _build_main_menu_card_2x(self, theme: Dict, s: Dict) -> pygame.Surface:
         """Builds a 2x-supersampled (600x732 -> 300x366) razor-sharp Main Menu card."""
@@ -394,7 +447,6 @@ class UIController:
         card = pygame.Surface((hi_w, hi_h), pygame.SRCALPHA)
         card.fill((*theme["card_sky"], 255))
 
-        # 3-row 26x26px checkered grass strip
         grass_top = 289 * sc
         tile = 26 * sc
         for r in range(3):
@@ -406,7 +458,6 @@ class UIController:
             w_txt = self.font_win_2x.render("YOU WIN!", True, C.UI_WHITE)
             card.blit(w_txt, w_txt.get_rect(center=(hi_w // 2, 30 * sc)))
 
-        # Crisp 2x Apple/Fruit & Gold Trophy + Scores
         I.draw_fruit(card, s["food_type"], 85 * sc, 108 * sc, 56 * sc, 1.0, theme["shadow"], False, 255, False, 0.0, False)
         s_txt = self.font_card_num_2x.render(str(self.engine.score), True, C.UI_WHITE)
         card.blit(s_txt, s_txt.get_rect(center=(85 * sc, 162 * sc)))
@@ -415,7 +466,6 @@ class UIController:
         h_txt = self.font_card_num_2x.render(str(self.engine.high_score), True, C.UI_WHITE)
         card.blit(h_txt, h_txt.get_rect(center=(215 * sc, 162 * sc)))
 
-        # Silky-smooth 2x Smiling Snake sitting flush on grass
         color_cfg = C.SNAKE_COLORS.get(s["snake_color"], C.SNAKE_COLORS["blue"])
         sn_fill = color_cfg["head"]
         sn_dark = color_cfg["pupil"]
@@ -439,10 +489,9 @@ class UIController:
         pygame.draw.line(card, sn_dark, (133 * sc, mouth_y), (210 * sc, mouth_y), 2 * sc)
         pygame.draw.arc(card, sn_dark, (126 * sc, mouth_y - 7 * sc, 12 * sc, 10 * sc), math.pi, 1.85 * math.pi, 2 * sc)
 
-        # Clip to razor-sharp rounded corners at 2x with white-RGB transparent mask (zero corner halo!)
         mask = pygame.Surface((hi_w, hi_h), pygame.SRCALPHA)
         mask.fill((255, 255, 255, 0))
-        pygame.draw.rect(mask, (255, 255, 255, 255), (0, 0, hi_w, hi_h), border_radius=8 * sc)
+        pygame.draw.rect(mask, (255, 255, 255, 255), (0, 0, hi_w, hi_h), border_radius=9 * sc)
         card.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
         return pygame.transform.smoothscale(card, (cw, ch))
 
@@ -453,6 +502,8 @@ class UIController:
         screen.blit(self._get_dim_overlay(win_w, win_h, 178), (0, 0))
 
         card_rect = self.rects["card"]
+        screen.blit(self._get_card_shadow(), (card_rect.left - 12, card_rect.top - 12))
+
         cache_key = (self.engine.state, self.engine.score, self.engine.high_score, s["food_type"], s["snake_color"], s["theme"])
         if self._menu_card_cache is None or self._menu_card_key != cache_key:
             self._menu_card_cache = self._build_main_menu_card_2x(theme, s)
@@ -461,19 +512,17 @@ class UIController:
 
         btn_play = self.rects["btn_play"]
         btn_gear = self.rects["btn_side"]
-        p_col = C.UI_BTN_BLUE_HOVER if btn_play.collidepoint(mouse_pos) else C.UI_BTN_BLUE
-        g_col = C.UI_BTN_BLUE_HOVER if btn_gear.collidepoint(mouse_pos) else C.UI_BTN_BLUE
-        I.draw_rounded_rect_aa(screen, p_col, btn_play, 8)
-        I.draw_rounded_rect_aa(screen, g_col, btn_gear, 8)
+        I.draw_game_button(screen, btn_play, hovered=btn_play.collidepoint(mouse_pos), radius=9)
+        g_col = I.draw_game_button(screen, btn_gear, hovered=btn_gear.collidepoint(mouse_pos), radius=9)
 
-        label = "Play Again" if self.engine.state == "WON" else "Play Snaky"
-        p_txt = self.font_btn.render(label, True, C.UI_WHITE)
-        total_w = 28 + p_txt.get_width()
+        label = "Play Again" if self.engine.state == "WON" else "Play"
+        p_txt = self._render_text("btn", self.font_btn, label, C.UI_WHITE)
+        total_w = 30 + p_txt.get_width()
         start_x = btn_play.centerx - total_w // 2
-        I.draw_play_triangle(screen, start_x + 8, btn_play.centery, size=9)
-        screen.blit(p_txt, p_txt.get_rect(midleft=(start_x + 28, btn_play.centery)))
+        I.draw_play_triangle(screen, start_x + 10, btn_play.centery - 1, size=10)
+        screen.blit(p_txt, p_txt.get_rect(midleft=(start_x + 30, btn_play.centery - 1)))
 
-        I.draw_gear_icon(screen, btn_gear.centerx, btn_gear.centery, radius=12, hole_color=g_col, outline_only=True)
+        I.draw_gear_icon(screen, btn_gear.centerx, btn_gear.centery - 1, radius=13, hole_color=g_col, outline_only=False)
 
     def _draw_carousel_icon(self, surf: pygame.Surface, row_idx: int, item_id: str, is_selected: bool) -> None:
         cx, cy = surf.get_width() // 2, surf.get_height() // 2
@@ -503,10 +552,19 @@ class UIController:
 
         card_rect = self.rects["card"]
         cw, ch = card_rect.width, card_rect.height
-        card = pygame.Surface((cw, ch), pygame.SRCALPHA)
-        card.fill(C.UI_CARD_SKY)
+        screen.blit(self._get_card_shadow(), (card_rect.left - 12, card_rect.top - 12))
 
-        # Exact 38px #3A91BB Header with white Back Arrow
+        if self._settings_card_buf is None:
+            self._settings_card_buf = pygame.Surface((cw, ch), pygame.SRCALPHA)
+        card = self._settings_card_buf
+        card.fill((*C.UI_CARD_SKY, 255))
+
+        # Subtle center-column highlight band (visually marks the selected icon in every carousel row)
+        col_hl = pygame.Surface((self.SLOT_W + 4, ch - self.SETTINGS_HDR_H), pygame.SRCALPHA)
+        col_hl.fill((255, 255, 255, 24))
+        card.blit(col_hl, ((cw - self.SLOT_W - 4) // 2, self.SETTINGS_HDR_H))
+
+        # Exact 38px #3A91BB Header with crisp Back Arrow
         pygame.draw.rect(card, C.UI_SETTINGS_HEADER, (0, 0, cw, self.SETTINGS_HDR_H))
         back_local = pygame.Rect(6, 2, 34, 34)
         if self.rects["settings_back"].collidepoint(mouse_pos):
@@ -517,7 +575,10 @@ class UIController:
         self.carousel_row_rects = []
         self.hover_label = ""
 
-        # 8 Exact 41px Carousel Rows with 3x SSAA Icons
+        if self._icon_slot_buf is None:
+            self._icon_slot_buf = pygame.Surface((self.SLOT_W, self.ROW_H - 1), pygame.SRCALPHA)
+        icon_buf = self._icon_slot_buf
+
         for row_idx, (cur_val, items, _) in enumerate(rows_spec):
             ry = self.SETTINGS_HDR_H + row_idx * self.ROW_H
             row_screen_rect = pygame.Rect(card_rect.left, card_rect.top + ry, cw, self.ROW_H)
@@ -544,11 +605,10 @@ class UIController:
                 if is_hov:
                     self.hover_label = item_label
 
-                icon_surf = pygame.Surface((self.SLOT_W, self.ROW_H - 1), pygame.SRCALPHA)
-                self._draw_carousel_icon(icon_surf, row_idx, item_id, is_sel)
-                if not is_sel:
-                    icon_surf.set_alpha(200 if is_hov else 108)
-                card.blit(icon_surf, (ix, ry))
+                icon_buf.fill((0, 0, 0, 0))
+                self._draw_carousel_icon(icon_buf, row_idx, item_id, is_sel)
+                icon_buf.set_alpha(255 if is_sel else (205 if is_hov else 108))
+                card.blit(icon_buf, (ix, ry))
 
             if row_idx < 7:
                 pygame.draw.line(card, C.UI_SETTINGS_DIVIDER, (0, ry + self.ROW_H - 1), (cw, ry + self.ROW_H - 1), 1)
@@ -556,7 +616,7 @@ class UIController:
         self._offsets_initialized = True
 
         if self.hover_label:
-            hl_txt = self.font_small.render(self.hover_label, True, (240, 250, 255))
+            hl_txt = self._render_text("small", self.font_small, self.hover_label, (240, 250, 255))
             card.blit(hl_txt, hl_txt.get_rect(midright=(cw - 12, self.SETTINGS_HDR_H // 2)))
 
         # Blender Mix Popover
@@ -568,13 +628,13 @@ class UIController:
             bw, bh = b_screen.width, b_screen.height
             I.draw_rounded_rect_aa(card, (44, 119, 156), pygame.Rect(bx, by, bw, bh), 8, border_width=2, border_color=C.UI_SETTINGS_DIVIDER)
 
-            bt = self.font_small.render(f"Blender Mix ({len(s['blender_modes'])} active)", True, C.UI_WHITE)
+            bt = self._render_text("small", self.font_small, f"Blender Mix ({len(s['blender_modes'])} active)", C.UI_WHITE)
             card.blit(bt, (bx + 8, by + 6))
 
             cx_r = self.rects["blender_close"]
             cl_x, cl_y = cx_r.left - card_rect.left, cx_r.top - card_rect.top
             I.draw_rounded_rect_aa(card, (70, 145, 182), pygame.Rect(cl_x + 1, cl_y + 1, 20, 20), 10)
-            x_txt = self.font_small.render("x", True, C.UI_WHITE)
+            x_txt = self._render_text("small", self.font_small, "x", C.UI_WHITE)
             card.blit(x_txt, x_txt.get_rect(center=(cl_x + 11, cl_y + 10)))
 
             cell_w = (bw - 16) // 8
@@ -597,29 +657,23 @@ class UIController:
                     msurf.set_alpha(120)
                 card.blit(msurf, t_rect_local.topleft)
 
-        # Clip Settings Card with color-matched white alpha mask (ZERO dark corner halo!)
-        mask_2x = pygame.Surface((cw * 2, ch * 2), pygame.SRCALPHA)
-        mask_2x.fill((255, 255, 255, 0))
-        pygame.draw.rect(mask_2x, (255, 255, 255, 255), (0, 0, cw * 2, ch * 2), border_radius=16)
-        mask = pygame.transform.smoothscale(mask_2x, (cw, ch))
-        card.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+        # Clip Settings Card using pre-cached smooth mask (0 smoothscale/frame!)
+        card.blit(self._get_settings_mask(), (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
         screen.blit(card, card_rect.topleft)
 
-        # Bottom Action Row: 224x64 Play Snaky + 64x64 Dice Randomizer
+        # Bottom Action Row: Authentic Play + Dice Randomizer buttons
         btn_play = self.rects["btn_play"]
         btn_dice = self.rects["btn_side"]
-        p_col = C.UI_BTN_BLUE_HOVER if btn_play.collidepoint(mouse_pos) else C.UI_BTN_BLUE
-        d_col = C.UI_BTN_BLUE_HOVER if btn_dice.collidepoint(mouse_pos) else C.UI_BTN_BLUE
-        I.draw_rounded_rect_aa(screen, p_col, btn_play, 8)
-        I.draw_rounded_rect_aa(screen, d_col, btn_dice, 8)
+        I.draw_game_button(screen, btn_play, hovered=btn_play.collidepoint(mouse_pos), radius=9)
+        d_col = I.draw_game_button(screen, btn_dice, hovered=btn_dice.collidepoint(mouse_pos), radius=9)
 
-        p_txt = self.font_btn.render("Play Snaky", True, C.UI_WHITE)
-        total_w = 28 + p_txt.get_width()
+        p_txt = self._render_text("btn", self.font_btn, "Play", C.UI_WHITE)
+        total_w = 30 + p_txt.get_width()
         start_x = btn_play.centerx - total_w // 2
-        I.draw_play_triangle(screen, start_x + 8, btn_play.centery, size=9)
-        screen.blit(p_txt, p_txt.get_rect(midleft=(start_x + 28, btn_play.centery)))
+        I.draw_play_triangle(screen, start_x + 10, btn_play.centery - 1, size=10)
+        screen.blit(p_txt, p_txt.get_rect(midleft=(start_x + 30, btn_play.centery - 1)))
 
-        I.draw_dice_icon(screen, btn_dice.centerx, btn_dice.centery, size=28.0, bg=C.UI_WHITE, dot=d_col, five=False)
+        I.draw_dice_icon(screen, btn_dice.centerx, btn_dice.centery - 1, size=28.0, bg=C.UI_WHITE, dot=d_col, five=False)
 
     def render(self, screen: pygame.Surface, board_surface: pygame.Surface, mouse_pos: Tuple[int, int], dt_sec: float) -> None:
         theme = C.THEMES.get(self.settings_manager.get()["theme"], C.THEMES["classic"])

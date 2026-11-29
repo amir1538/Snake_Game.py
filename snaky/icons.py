@@ -399,12 +399,14 @@ def draw_fruit(
             w_spr = pygame.transform.smoothscale(w_spr, (draw_w, draw_w))
         surface.blit(w_spr, (int(round(cx - w_spr.get_width() / 2.0)), int(round(cy - w_spr.get_height() / 2.0))))
 
-    draw_box = max(4, int(round(base_box * scale)))
-    needs_scale = abs(scale - 1.0) > 0.012 and draw_box != base_box
+    # Quantize to 2px steps when animating scale so idle pulse & pop-in hit cache with 0 smoothscale/frame!
+    raw_box = max(4, int(round(base_box * scale)))
+    draw_box = base_box if abs(raw_box - base_box) <= 1 else max(4, (raw_box // 2) * 2)
+    needs_scale = (draw_box != base_box)
 
-    # Soft halo-free drop shadow (cached once per cell_size & theme)
+    # Soft halo-free drop shadow (cached per quantized draw_box)
     if has_shadow:
-        sh_key = ("f_shadow_base", base_cs, shadow_color)
+        sh_base_key = ("f_shadow_base", base_cs, shadow_color)
 
         def _build_sh(dest: pygame.Surface) -> None:
             def _dsh(hi, hcx, hcy, sc):
@@ -416,9 +418,16 @@ def draw_fruit(
                 )
             _render_aa_layer(dest, 4, shadow_color, _dsh)
 
-        sh_spr = _get_cached_sprite(sh_key, base_box, base_box, _build_sh)
+        sh_spr = _get_cached_sprite(sh_base_key, base_box, base_box, _build_sh)
         if needs_scale:
-            sh_spr = pygame.transform.smoothscale(sh_spr, (draw_box, draw_box))
+            sh_sc_key = ("f_shadow_sc", base_cs, shadow_color, draw_box)
+            cached_sh = _SPRITE_CACHE.get(sh_sc_key)
+            if cached_sh is None:
+                if len(_SPRITE_CACHE) >= _MAX_CACHE_ENTRIES:
+                    _SPRITE_CACHE.clear()
+                cached_sh = pygame.transform.smoothscale(sh_spr, (draw_box, draw_box))
+                _SPRITE_CACHE[sh_sc_key] = cached_sh
+            sh_spr = cached_sh
         if alpha < 255:
             sh_spr = sh_spr.copy()
             sh_spr.set_alpha(alpha)
@@ -427,7 +436,14 @@ def draw_fruit(
     key = ("fruit_base4x", sprite, base_cs)
     f_spr = _get_cached_sprite(key, base_box, base_box, lambda dest: _build_fruit_sprite_4x(dest, sprite, base_r))
     if needs_scale:
-        f_spr = pygame.transform.smoothscale(f_spr, (draw_box, draw_box))
+        f_sc_key = ("fruit_sc", sprite, base_cs, draw_box)
+        cached_f = _SPRITE_CACHE.get(f_sc_key)
+        if cached_f is None:
+            if len(_SPRITE_CACHE) >= _MAX_CACHE_ENTRIES:
+                _SPRITE_CACHE.clear()
+            cached_f = pygame.transform.smoothscale(f_spr, (draw_box, draw_box))
+            _SPRITE_CACHE[f_sc_key] = cached_f
+        f_spr = cached_f
     if alpha < 255:
         f_spr = f_spr.copy()
         f_spr.set_alpha(alpha)
@@ -548,23 +564,88 @@ def draw_fullscreen_icon(surface, cx: int, cy: int, is_fs: bool) -> None:
     surface.blit(spr, (cx - box // 2, cy - box // 2))
 
 
-def draw_gear_icon(surface, cx: int, cy: int, radius: int = 11, hole_color=(17, 85, 204), outline_only: bool = False) -> None:
-    box = radius * 3 + 6
-    key = ("gear_clean", radius, hole_color, outline_only)
+def draw_game_button(
+    surface: pygame.Surface,
+    rect: pygame.Rect,
+    hovered: bool = False,
+    radius: int = 9,
+) -> Tuple[int, int, int]:
+    """Draws an authentic reference-style royal blue game button with subtle depth bevel & soft drop shadow."""
+    w, h = max(8, int(rect.width)), max(8, int(rect.height))
+    base_col = (26, 108, 228) if hovered else (21, 95, 214)
+    lip_col = (13, 66, 162) if hovered else (11, 58, 148)
+    hi_col = (54, 134, 248) if hovered else (42, 118, 236)
+    key = ("game_btn_v2", w, h, hovered, radius)
+
+    def _build(dest: pygame.Surface) -> None:
+        pad = 3
+        # Subtle soft drop shadow beneath button
+        _render_aa_layer(
+            dest,
+            3,
+            (0, 0, 0),
+            lambda hi, _cx, _cy, sc: pygame.draw.rect(
+                hi,
+                (0, 0, 0, 62),
+                (int(pad * sc), int((pad + 3) * sc), int(w * sc), int(h * sc)),
+                border_radius=int(radius * sc),
+            ),
+        )
+        # Main button body with crisp 3px bottom depth lip + subtle top highlight rim
+        def _db(hi, _cx, _cy, sc):
+            bx = int(pad * sc)
+            by = int(pad * sc)
+            bw_s = int(w * sc)
+            bh_s = int(h * sc)
+            rad_s = int(radius * sc)
+            pygame.draw.rect(hi, (*lip_col, 255), (bx, by, bw_s, bh_s), border_radius=rad_s)
+            lip_h = max(2, int(3.2 * sc))
+            pygame.draw.rect(hi, (*base_col, 255), (bx, by, bw_s, bh_s - lip_h), border_radius=rad_s)
+            # Subtle 1.5px top gloss line inside top edge
+            pygame.draw.line(
+                hi,
+                (*hi_col, 145),
+                (bx + rad_s, by + int(1.6 * sc)),
+                (bx + bw_s - rad_s, by + int(1.6 * sc)),
+                max(1, int(1.4 * sc)),
+            )
+
+        _render_aa_layer(dest, 3, base_col, _db)
+
+    spr = _get_cached_sprite(key, w + 6, h + 9, _build)
+    surface.blit(spr, (rect.left - 3, rect.top - 3))
+    return base_col
+
+
+def draw_gear_icon(surface, cx: int, cy: int, radius: int = 11, hole_color=(21, 95, 214), outline_only: bool = False) -> None:
+    """Authentic smooth Material/Snake gear icon with 8 tapered rounded teeth (4x SSAA)."""
+    box = radius * 3 + 10
+    key = ("gear_auth_v2", radius, hole_color, outline_only)
 
     def _draw(hi: pygame.Surface, hcx: float, hcy: float, sc: float) -> None:
         r = radius * sc
+        outer_r = r * 1.28
+        inner_r = r * 0.90
+        # 8 clean tapered trapezoidal teeth around the gear rim
         for i in range(8):
             ang = i * (math.pi / 4.0)
-            x1 = hcx + math.cos(ang) * (r - 2 * sc)
-            y1 = hcy + math.sin(ang) * (r - 2 * sc)
-            x2 = hcx + math.cos(ang) * (r + 3.5 * sc)
-            y2 = hcy + math.sin(ang) * (r + 3.5 * sc)
-            pygame.draw.line(hi, (*C.UI_WHITE, 255), (int(x1), int(y1)), (int(x2), int(y2)), max(3, int(r * 0.36)))
-        pygame.draw.circle(hi, (*C.UI_WHITE, 255), (int(hcx), int(hcy)), int(r))
-        pygame.draw.circle(hi, (*hole_color[:3], 255), (int(hcx), int(hcy)), max(2, int(r * 0.52)))
-        if outline_only:
-            pygame.draw.circle(hi, (*C.UI_WHITE, 255), (int(hcx), int(hcy)), max(2, int(r * 0.45)), max(2, int(1.8 * sc)))
+            a_base = 0.21
+            a_tip = 0.125
+            pts = [
+                (hcx + math.cos(ang - a_base) * inner_r, hcy + math.sin(ang - a_base) * inner_r),
+                (hcx + math.cos(ang - a_tip) * outer_r, hcy + math.sin(ang - a_tip) * outer_r),
+                (hcx + math.cos(ang + a_tip) * outer_r, hcy + math.sin(ang + a_tip) * outer_r),
+                (hcx + math.cos(ang + a_base) * inner_r, hcy + math.sin(ang + a_base) * inner_r),
+            ]
+            pygame.draw.polygon(hi, (*C.UI_WHITE, 255), [(int(round(x)), int(round(y))) for x, y in pts])
+            # Slightly rounded tooth tip cap
+            tip_x = hcx + math.cos(ang) * (outer_r - r * 0.04)
+            tip_y = hcy + math.sin(ang) * (outer_r - r * 0.04)
+            pygame.draw.circle(hi, (*C.UI_WHITE, 255), (int(round(tip_x)), int(round(tip_y))), max(2, int(round(r * 0.14))))
+
+        pygame.draw.circle(hi, (*C.UI_WHITE, 255), (int(hcx), int(hcy)), int(round(r * 0.96)))
+        hole_r = max(2, int(round(r * (0.50 if outline_only else 0.45))))
+        pygame.draw.circle(hi, (*hole_color[:3], 255), (int(hcx), int(hcy)), hole_r)
 
     spr = _get_cached_sprite(key, box, box, lambda dest: _render_aa_layer(dest, 4, C.UI_WHITE, _draw))
     surface.blit(spr, (cx - box // 2, cy - box // 2))
@@ -572,26 +653,43 @@ def draw_gear_icon(surface, cx: int, cy: int, radius: int = 11, hole_color=(17, 
 
 def draw_back_arrow(surface, cx: int, cy: int) -> None:
     box = 28
-    key = ("back_arrow_clean",)
+    key = ("back_arrow_clean_v2",)
 
     def _draw(hi: pygame.Surface, hcx: float, hcy: float, sc: float) -> None:
         w = max(2, int(2.6 * sc))
-        pygame.draw.line(hi, (*C.UI_WHITE, 255), (hcx - 7 * sc, hcy), (hcx + 8 * sc, hcy), w)
-        pygame.draw.line(hi, (*C.UI_WHITE, 255), (hcx - 7 * sc, hcy), (hcx - 1 * sc, hcy - 6 * sc), w)
-        pygame.draw.line(hi, (*C.UI_WHITE, 255), (hcx - 7 * sc, hcy), (hcx - 1 * sc, hcy + 6 * sc), w)
+        p_left = (int(hcx - 7 * sc), int(hcy))
+        p_right = (int(hcx + 8 * sc), int(hcy))
+        p_top = (int(hcx - 1 * sc), int(hcy - 6 * sc))
+        p_bot = (int(hcx - 1 * sc), int(hcy + 6 * sc))
+        pygame.draw.line(hi, (*C.UI_WHITE, 255), p_left, p_right, w)
+        pygame.draw.line(hi, (*C.UI_WHITE, 255), p_left, p_top, w)
+        pygame.draw.line(hi, (*C.UI_WHITE, 255), p_left, p_bot, w)
+        for p in (p_left, p_right, p_top, p_bot):
+            pygame.draw.circle(hi, (*C.UI_WHITE, 255), p, w // 2)
 
     spr = _get_cached_sprite(key, box, box, lambda dest: _render_aa_layer(dest, 4, C.UI_WHITE, _draw))
     surface.blit(spr, (cx - box // 2, cy - box // 2))
 
 
-def draw_play_triangle(surface, cx: int, cy: int, size: int = 9) -> None:
-    box = size * 3 + 6
-    key = ("play_tri_clean", size)
+def draw_play_triangle(surface, cx: int, cy: int, size: int = 10) -> None:
+    """Authentic solid filled rounded Play triangle (▶) matching reference Snake UI (4x SSAA)."""
+    box = size * 3 + 8
+    key = ("play_tri_filled_v2", size)
 
     def _draw(hi: pygame.Surface, hcx: float, hcy: float, sc: float) -> None:
         sz = size * sc
-        pts = [(hcx - sz + 2 * sc, hcy - sz), (hcx + sz, hcy), (hcx - sz + 2 * sc, hcy + sz)]
-        pygame.draw.polygon(hi, (*C.UI_WHITE, 255), pts, width=max(2, int(2.2 * sc)))
+        r_corner = max(2, int(round(sz * 0.18)))
+        v1 = (hcx - sz * 0.62, hcy - sz * 0.86)
+        v2 = (hcx + sz * 0.86, hcy)
+        v3 = (hcx - sz * 0.62, hcy + sz * 0.86)
+        # Draw filled inner triangle + rounded vertex circles + edge capsules for crisp smooth corners
+        pygame.draw.polygon(hi, (*C.UI_WHITE, 255), [(int(v1[0]), int(v1[1])), (int(v2[0]), int(v2[1])), (int(v3[0]), int(v3[1]))])
+        for v in (v1, v2, v3):
+            pygame.draw.circle(hi, (*C.UI_WHITE, 255), (int(v[0]), int(v[1])), r_corner)
+        lw = r_corner * 2
+        pygame.draw.line(hi, (*C.UI_WHITE, 255), (int(v1[0]), int(v1[1])), (int(v2[0]), int(v2[1])), lw)
+        pygame.draw.line(hi, (*C.UI_WHITE, 255), (int(v2[0]), int(v2[1])), (int(v3[0]), int(v3[1])), lw)
+        pygame.draw.line(hi, (*C.UI_WHITE, 255), (int(v3[0]), int(v3[1])), (int(v1[0]), int(v1[1])), lw)
 
     spr = _get_cached_sprite(key, box, box, lambda dest: _render_aa_layer(dest, 4, C.UI_WHITE, _draw))
     surface.blit(spr, (cx - box // 2, cy - box // 2))
