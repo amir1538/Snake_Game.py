@@ -221,7 +221,7 @@ class GameEngine:
         self.audio.play_eat()
         if grow_main_snake:
             self.just_grew = True
-        self.bulges.append(6.0)
+        self.bulges.append(2.0)
 
         cx, cy = self.cell_center_px({"x": cell_x, "y": cell_y})
         for _ in range(8):
@@ -312,16 +312,19 @@ class GameEngine:
             self.just_grew = True
             self.award_point(eaten_food["x"], eaten_food["y"], True)
 
-            cx, cy = self.cell_center_px(eaten_food)
+            hx_now, hy_now = self.get_interpolated_head_px()
+            ndx_now, ndy_now = self.get_normalized_head_dir()
+            init_off = self.cell_size * 0.72
+            self.mouth_anim = max(self.mouth_anim, 0.55)
             self.eating_apple = {
-                "start_x": cx,
-                "start_y": cy,
-                "x": cx,
-                "y": cy,
+                "start_x": hx_now + ndx_now * init_off,
+                "start_y": hy_now + ndy_now * init_off,
+                "x": hx_now + ndx_now * init_off,
+                "y": hy_now + ndy_now * init_off,
                 "sprite": eaten_food["sprite"],
                 "scale": 1.0,
                 "timer_ms": 0.0,
-                "duration_ms": self.move_interval_ms * 0.95,
+                "duration_ms": self.move_interval_ms * 0.92,
             }
 
             ModeEngine.on_eat_food(self, eaten_food, food_idx)
@@ -390,11 +393,17 @@ class GameEngine:
         if self.eating_apple is not None:
             self.eating_apple["timer_ms"] += clamped_ms
             p = min(1.0, self.eating_apple["timer_ms"] / self.eating_apple["duration_ms"])
-            mx = hx + ndx * (self.cell_size * 0.26)
-            my = hy + ndy * (self.cell_size * 0.26)
-            self.eating_apple["x"] = self.eating_apple["start_x"] * (1.0 - p) + mx * p
-            self.eating_apple["y"] = self.eating_apple["start_y"] * (1.0 - p) + my * p
-            self.eating_apple["scale"] = 1.0 if p < 0.45 else max(0.0, 1.0 - ((p - 0.45) / 0.55))
+            # Lock apple strictly to the snake's live head & direction so it moves WITH the snake even while turning
+            if p < 0.45:
+                q = p / 0.45
+                offset = self.cell_size * (0.72 * (1.0 - q) + 0.24 * q)
+                self.eating_apple["scale"] = 1.0 - 0.10 * q
+            else:
+                q = (p - 0.45) / 0.55
+                offset = self.cell_size * (0.24 * (1.0 - q) - 0.06 * q)
+                self.eating_apple["scale"] = max(0.0, 0.90 * (1.0 - q * q))
+            self.eating_apple["x"] = hx + ndx * offset
+            self.eating_apple["y"] = hy + ndy * offset
             if p >= 1.0:
                 self.eating_apple = None
 
@@ -406,8 +415,11 @@ class GameEngine:
                 p_item["spawn_scale"] = min(1.0, p_item["spawn_scale"] + dt_sec * 5.0)
 
         if self.bulges and self.state == "PLAYING":
-            max_body_px = max(1, len(self.snake) - 1) * self.cell_size
-            self.bulges = [b + 260.0 * dt_sec for b in self.bulges if b + 260.0 * dt_sec < max_body_px]
+            # Move bulge at 0.65x snake speed so it visibly moves forward WITH the snake while traveling down the body
+            max_body_px = min(max(1, len(self.snake) - 1) * self.cell_size, self.cell_size * 12.0)
+            snake_spd_px = self.cell_size / max(0.03, self.move_interval_ms / 1000.0)
+            step_b = snake_spd_px * 0.65 * dt_sec
+            self.bulges = [b + step_b for b in self.bulges if b + step_b < max_body_px]
 
         for part in self.particles:
             part["x"] += part["vx"] * dt_sec

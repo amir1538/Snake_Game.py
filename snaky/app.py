@@ -272,7 +272,8 @@ class SnakyApp:
 
     def run(self) -> None:
         while self.running:
-            dt_ms = float(self.clock.tick(60))
+            target_fps = 30 if (self.engine.state in ("PAUSED", "GAMEOVER", "WON") and not self.ui.is_settings_open) else 60
+            dt_ms = float(self.clock.tick(target_fps))
             dt_sec = min(0.05, dt_ms / 1000.0)
 
             for event in pygame.event.get():

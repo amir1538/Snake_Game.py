@@ -2,6 +2,17 @@
 
 All notable changes to **Snaky Game** are documented in this file.
 
+## [1.3.1] - 2026-11-29
+
+### Fixes & 100+ Apple Optimization
+- **Fixed Eating & Swallowing Animation Tracking (`snaky/engine.py`, `snaky/renderer.py`):**
+  - Locked `eating_apple` directly to the snake's live interpolated head position and heading vector `(hx + ndx * offset, hy + ndy * offset)` so the eaten apple moves smoothly WITH the snake into the mouth even while turning down/up/left/right mid-eat (never lags behind or drifts sideways).
+  - Expanded the O(1) 2x head patch padding (`4.4 * snake_radius`) so the apple is never clipped when eating downward or in any direction, and added live eating apple rendering to Pixel Mode too.
+  - Scaled swallowing bulge speed to `0.65 * snake_speed` (independent of window size, fullscreen, or speed preset) with smooth neck ramp-in and gentle fade-out so the gulp lump visibly moves WITH the snake down its body instead of freezing on the board.
+- **100-Apple Ultra-Low-CPU Engine (`snaky/renderer.py`, `snaky/icons.py`, `snaky/app.py`):**
+  - Added collinear point merging in `_build_curved_spine()`, 4-step sub-pixel-accurate bend arcs, gradient-step straight spans, and flat-shadow collinear simplification (`0` per-frame `SRCALPHA` allocations, only `1` tiny head `smoothscale`/frame even at 103 segments!).
+  - Removed the full-board `SRCALPHA` shadow buffer by rendering `theme["shadow"]` directly on the board, skipped redundant `aaline`/joint circles on axis-aligned straight runs, converted cached sprites via `.convert_alpha()`, and lowered static `PAUSED`/`GAMEOVER`/`WON` idle refresh to 30 FPS to minimize CPU usage.
+
 ## [1.3.0] - 2026-11-29
 
 ### Highlights

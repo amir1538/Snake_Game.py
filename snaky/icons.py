@@ -51,6 +51,11 @@ def _get_cached_sprite(
 
     surf = pygame.Surface((max(2, int(out_w)), max(2, int(out_h))), pygame.SRCALPHA)
     build_fn(surf)
+    try:
+        if pygame.display.get_surface() is not None:
+            surf = surf.convert_alpha()
+    except Exception:
+        pass
     _SPRITE_CACHE[key] = surf
     return surf
 

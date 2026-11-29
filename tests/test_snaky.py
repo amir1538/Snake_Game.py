@@ -463,5 +463,39 @@ class TestSnakyGame(unittest.TestCase):
         self.assertIsNone(peng.eating_apple)
 
 
+
+    def test_30_eating_apple_moves_with_snake_when_turning_down_and_bulge_speed(self):
+        _, _, engine = self._make_env(mode="classic")
+        engine.set_cell_size(40)
+        engine.queue_direction(1, 0)
+        h = engine.snake[0]
+        engine.foods = [{"x": h["x"] + 1, "y": h["y"], "sprite": "apple", "dimension": 0, "vx": 1, "vy": 0, "spawn_scale": 1.0, "is_bonus": False}]
+        engine.step_once()
+        self.assertIsNotNone(engine.eating_apple)
+
+        # Immediately turn DOWN mid-eat and advance frames -> eating_apple must track live head & direction!
+        engine.queue_direction(0, 1)
+        engine.update(35.0)
+        hx, hy = engine.get_interpolated_head_px()
+        ndx, ndy = engine.get_normalized_head_dir()
+        ea = engine.eating_apple
+        self.assertIsNotNone(ea)
+        # Verify apple lies directly along the snake's live heading vector (zero sideways drift!)
+        rel_x = ea["x"] - hx
+        rel_y = ea["y"] - hy
+        cross = abs(rel_x * ndy - rel_y * ndx)
+        self.assertLess(cross, 1e-4, f"Eating apple drifted off snake heading! cross={cross}")
+        # Verify apple is well within head patch bounds (never clipped!)
+        self.assertLessEqual(abs(rel_x), engine.cell_size * 0.85)
+        self.assertLessEqual(abs(rel_y), engine.cell_size * 0.85)
+
+        # Verify bulge speed is proportional to snake speed (0.65x), moving WITH the snake!
+        b0 = engine.bulges[0]
+        engine.update(20.0)
+        b1 = engine.bulges[0]
+        expected_db = (engine.cell_size / (engine.move_interval_ms / 1000.0)) * 0.65 * 0.020
+        self.assertAlmostEqual(b1 - b0, expected_db, places=2)
+
+
 if __name__ == "__main__":
     unittest.main()
